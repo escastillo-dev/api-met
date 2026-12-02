@@ -115,7 +115,7 @@ from DAO.ManejoValoresDAO import (
     get_movimientos_generales, call_sp_abrir_folio, call_sp_registrar_movimiento
 )
 from mysql.connector import Error as MySQLError
-from security_basic import require_roles
+from security_basic import require_roles, resolve_centros_permitidos
 from typing import Optional, Set
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
@@ -1353,7 +1353,8 @@ async def crear_producto_consumido(
     summary="Listar productos consumidos"
 )
 async def listar_productos_consumidos(
-    idCentro: Optional[str] = Query(None, description="Filtrar por sucursal"),
+    idCentro: Optional[str] = Query(None, description="Filtrar por una sucursal (prioridad sobre 'sucursales')"),
+    sucursales: Optional[str] = Query(None, description="CSV de idCentro asignados al usuario, p.ej. C001,C002"),
     idColaborador: Optional[int] = Query(None, description="Filtrar por nómina del colaborador"),
     q: Optional[str] = Query(None, description="Buscar por folio, código de barras o producto"),
     limit: int = Query(50, ge=1, le=200),
@@ -1361,8 +1362,9 @@ async def listar_productos_consumidos(
     current=Depends(require_roles())
 ):
     try:
+        centros = resolve_centros_permitidos(current["IdUsuarios"], idCentro, sucursales)
         rows, total = list_prodconsumidos(
-            id_centro=idCentro,
+            centros=centros,
             id_colaborador=idColaborador,
             q=q,
             limit=limit,
@@ -1376,6 +1378,8 @@ async def listar_productos_consumidos(
             offset=offset,
             items=[ProdConsumidoOut(**r) for r in rows],
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al listar productos consumidos: {e}")
 
@@ -1513,15 +1517,17 @@ recup_router = APIRouter(prefix="/recuperaciones", tags=["Recuperaciones"])
 @recup_router.get("/stats", response_model=RecuperacionesStatsOut,
                   summary="Dashboard / estadísticas de recuperaciones")
 async def stats_recuperaciones(
-    idCentro: Optional[str] = Query(None),
+    idCentro: Optional[str] = Query(None, description="Filtrar por una sucursal (prioridad sobre 'sucursales')"),
+    sucursales: Optional[str] = Query(None, description="CSV de idCentro asignados al usuario, p.ej. C001,C002"),
     idZona: Optional[int] = Query(None),
     fecha_inicio: Optional[str] = Query(None, description="YYYY-MM-DD"),
     fecha_fin: Optional[str] = Query(None, description="YYYY-MM-DD"),
     current=Depends(require_roles())
 ):
     try:
+        centros = resolve_centros_permitidos(current["IdUsuarios"], idCentro, sucursales)
         data = get_stats_recuperaciones(
-            id_centro=idCentro, id_zona=idZona,
+            centros=centros, id_zona=idZona,
             fecha_inicio=fecha_inicio, fecha_fin=fecha_fin
         )
         return RecuperacionesStatsOut(
@@ -1535,6 +1541,8 @@ async def stats_recuperaciones(
             topProductos=[StatsProducto(**r) for r in data["topProductos"]],
             porMes=[StatsMes(**r) for r in data["porMes"]],
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al obtener stats: {e}")
 
@@ -1644,17 +1652,19 @@ dash_router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 @dash_router.get("/resumen", response_model=DashboardResumenOut,
                  summary="KPIs generales: merma, recuperaciones, caducidad y manejo de valores")
 async def dashboard_resumen(
-    idCentro: Optional[str] = Query(None, description="Filtrar por sucursal"),
+    idCentro: Optional[str] = Query(None, description="Filtrar por una sucursal (prioridad sobre 'sucursales')"),
+    sucursales: Optional[str] = Query(None, description="CSV de idCentro asignados al usuario, p.ej. C001,C002"),
     idZona: Optional[int] = Query(None, description="Filtrar por zona"),
     fecha_inicio: Optional[str] = Query(None, description="YYYY-MM-DD"),
     fecha_fin: Optional[str] = Query(None, description="YYYY-MM-DD"),
     current=Depends(require_roles())
 ):
     try:
-        merma   = get_resumen_merma(idCentro, idZona, fecha_inicio, fecha_fin)
-        recup   = get_resumen_recuperaciones(idCentro, idZona, fecha_inicio, fecha_fin)
-        cad     = get_resumen_caducidad(idCentro, idZona)
-        manval  = get_resumen_manejo_valores(idCentro, idZona, fecha_inicio, fecha_fin)
+        centros = resolve_centros_permitidos(current["IdUsuarios"], idCentro, sucursales)
+        merma   = get_resumen_merma(centros, idZona, fecha_inicio, fecha_fin)
+        recup   = get_resumen_recuperaciones(centros, idZona, fecha_inicio, fecha_fin)
+        cad     = get_resumen_caducidad(centros, idZona)
+        manval  = get_resumen_manejo_valores(centros, idZona, fecha_inicio, fecha_fin)
         return DashboardResumenOut(
             estatus=1,
             mensaje="OK",
@@ -1665,6 +1675,8 @@ async def dashboard_resumen(
             caducidad=CaducidadKpi(**cad),
             manejoValores=ManejoValoresKpi(**manval),
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error en dashboard resumen: {e}")
 
@@ -1672,7 +1684,8 @@ async def dashboard_resumen(
 @dash_router.get("/graficas", response_model=DashboardGraficasOut,
                  summary="Series de datos para gráficas del dashboard")
 async def dashboard_graficas(
-    idCentro: Optional[str] = Query(None, description="Filtrar por sucursal"),
+    idCentro: Optional[str] = Query(None, description="Filtrar por una sucursal (prioridad sobre 'sucursales')"),
+    sucursales: Optional[str] = Query(None, description="CSV de idCentro asignados al usuario, p.ej. C001,C002"),
     idZona: Optional[int] = Query(None, description="Filtrar por zona"),
     fecha_inicio: Optional[str] = Query(None, description="YYYY-MM-DD"),
     fecha_fin: Optional[str] = Query(None, description="YYYY-MM-DD"),
@@ -1681,12 +1694,13 @@ async def dashboard_graficas(
     current=Depends(require_roles())
 ):
     try:
-        comparativo  = get_merma_vs_recuperaciones(idCentro, idZona, meses)
-        top_merma    = get_top_productos_merma(idCentro, idZona, fecha_inicio, fecha_fin, top)
-        top_recup    = get_top_productos_recuperacion(idCentro, idZona, fecha_inicio, fecha_fin, top)
-        cad_zona     = get_caducidad_por_zona(idCentro)
-        por_motivo   = get_merma_por_motivo(idCentro, idZona, fecha_inicio, fecha_fin)
-        por_tipo     = get_recuperacion_por_tipo(idCentro, idZona, fecha_inicio, fecha_fin)
+        centros      = resolve_centros_permitidos(current["IdUsuarios"], idCentro, sucursales)
+        comparativo  = get_merma_vs_recuperaciones(centros, idZona, meses)
+        top_merma    = get_top_productos_merma(centros, idZona, fecha_inicio, fecha_fin, top)
+        top_recup    = get_top_productos_recuperacion(centros, idZona, fecha_inicio, fecha_fin, top)
+        cad_zona     = get_caducidad_por_zona(centros)
+        por_motivo   = get_merma_por_motivo(centros, idZona, fecha_inicio, fecha_fin)
+        por_tipo     = get_recuperacion_por_tipo(centros, idZona, fecha_inicio, fecha_fin)
         return DashboardGraficasOut(
             estatus=1,
             mensaje="OK",
@@ -1697,6 +1711,8 @@ async def dashboard_graficas(
             mermaPorMotivo=[MermaPorMotivo(**r) for r in por_motivo],
             recuperacionPorTipo=[RecuperacionPorTipo(**r) for r in por_tipo],
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error en dashboard gráficas: {e}")
 

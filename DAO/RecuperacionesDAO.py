@@ -374,18 +374,43 @@ def update_estatus_recuperacion(id_rec: int, estatus: int) -> int:
 
 # ── DASHBOARD / STATS ────────────────────────────────────────────────────────
 
+def _centros_where(alias: str, centros: List[str], params: Dict[str, Any], key: str = "centro") -> str:
+    """
+    Devuelve 'alias.idCentro IN (%(centro0)s, ...)' y registra los valores en
+    `params` (consulta parametrizada, sin concatenar SQL). `centros` debe
+    venir ya resuelto/validado contra las sucursales asignadas al usuario.
+    """
+    placeholders = []
+    for i, c in enumerate(centros):
+        k = f"{key}{i}"
+        placeholders.append(f"%({k})s")
+        params[k] = c
+    return f"{alias}.idCentro IN ({', '.join(placeholders)})"
+
+
 def get_stats_recuperaciones(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
 ) -> Dict[str, Any]:
+    if not centros:
+        return {
+            "totalImporte": 0,
+            "totalEventos": 0,
+            "porZona": [],
+            "porSucursal": [],
+            "porProveedor": [],
+            "porTipo": [],
+            "topProductos": [],
+            "porMes": [],
+        }
+
     conn = get_conn(); cur = conn.cursor(dictionary=True)
 
     where: List[str] = ["r.estatus = 1"]
     params: Dict[str, Any] = {}
-    if id_centro:
-        where.append("r.idCentro = %(idCentro)s"); params["idCentro"] = id_centro
+    where.append(_centros_where("r", centros, params))
     if id_zona:
         where.append("z.idZona = %(idZona)s"); params["idZona"] = id_zona
     if fecha_inicio:

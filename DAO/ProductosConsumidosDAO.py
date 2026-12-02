@@ -84,21 +84,28 @@ def crear_prodconsumido(data: ProdConsumidoCreateIn) -> Dict[str, Any]:
 
 
 def list_prodconsumidos(
-    id_centro: Optional[str],
+    centros: List[str],
     id_colaborador: Optional[int],
     q: Optional[str],
     limit: int,
     offset: int,
 ) -> Tuple[List[Dict[str, Any]], int]:
+    if not centros:
+        return [], 0
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
     where: List[str] = []
     params: Dict[str, Any] = {"limit": limit, "offset": offset}
 
-    if id_centro:
-        where.append("p.idCentro = %(idCentro)s")
-        params["idCentro"] = id_centro
+    placeholders = []
+    for i, c in enumerate(centros):
+        k = f"centro{i}"
+        placeholders.append(f"%({k})s")
+        params[k] = c
+    where.append(f"p.idCentro IN ({', '.join(placeholders)})")
+
     if id_colaborador:
         where.append("p.idColaborador = %(idColaborador)s")
         params["idColaborador"] = id_colaborador

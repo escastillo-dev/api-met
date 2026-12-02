@@ -1,8 +1,8 @@
 # security_basic.py
-from typing import Optional, Dict, Any, Set
+from typing import List, Optional, Dict, Any, Set
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from DAO.UsuariosDAO import  get_usuario_by_id, check_password
+from DAO.UsuariosDAO import get_usuario_by_id, check_password, get_sucursales_de_usuario
 
 security = HTTPBasic()
 
@@ -47,3 +47,61 @@ def require_roles(allowed_levels: Optional[Set[int]] = None):
         }
 
     return _dep
+
+
+def parse_sucursales_csv(sucursales: Optional[str]) -> List[str]:
+    """
+    Convierte un CSV de idCentro (ej. 'C001, C002,,C001') en una lista
+    limpia: recorta espacios, descarta vacíos y elimina duplicados
+    preservando el orden de aparición.
+    """
+    if not sucursales:
+        return []
+    vistos: Set[str] = set()
+    limpio: List[str] = []
+    for parte in sucursales.split(","):
+        valor = parte.strip()
+        if valor and valor not in vistos:
+            vistos.add(valor)
+            limpio.append(valor)
+    return limpio
+
+
+def resolve_centros_permitidos(
+    id_usuarios: int,
+    id_centro: Optional[str] = None,
+    sucursales: Optional[str] = None,
+) -> List[str]:
+    """
+    Calcula la lista final de idCentro que el usuario autenticado puede
+    consultar en un endpoint filtrable por sucursal, SIEMPRE intersectada
+    contra las sucursales realmente asignadas al usuario (met_usuariosuc),
+    sin confiar únicamente en lo que envíe el cliente.
+
+    Reglas de prioridad:
+      1. `id_centro` (una sola sucursal) tiene prioridad. Debe pertenecer a
+         las sucursales asignadas al usuario; si no, se rechaza con 403.
+      2. `sucursales` (CSV de idCentro) se limpia (trim/sin vacíos/sin
+         duplicados) y se intersecta con las sucursales asignadas.
+      3. Si no viene ninguno de los dos, se usan todas las sucursales
+         asignadas al usuario (no todo lo registrado en el sistema).
+
+    Si el usuario no tiene sucursales asignadas, siempre se devuelve una
+    lista vacía, para que los DAO respondan con datos vacíos/ceros en vez
+    de con todo.
+    """
+    asignadas = {row["idCentro"] for row in get_sucursales_de_usuario(id_usuarios)}
+
+    if id_centro:
+        if id_centro not in asignadas:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No tiene acceso a la sucursal indicada",
+            )
+        return [id_centro]
+
+    solicitadas = parse_sucursales_csv(sucursales)
+    if solicitadas:
+        return [c for c in solicitadas if c in asignadas]
+
+    return sorted(asignadas)

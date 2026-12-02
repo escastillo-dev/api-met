@@ -21,25 +21,44 @@ def _fecha_where(alias: str, fecha_inicio: Optional[str], fecha_fin: Optional[st
     return (" AND ".join(parts), params)
 
 
+def _centros_where(alias: str, centros: List[str], params: Dict[str, Any], key: str = "centro") -> str:
+    """
+    Devuelve 'alias.idCentro IN (%(centro0)s, %(centro1)s, ...)' y registra
+    los valores en `params` (consulta parametrizada, sin concatenar SQL).
+
+    `centros` debe venir ya resuelto/validado contra las sucursales
+    asignadas al usuario (ver security_basic.resolve_centros_permitidos).
+    Nunca se llama con `centros` vacío: los llamadores deben cortar antes
+    y devolver datos vacíos/ceros en ese caso.
+    """
+    placeholders = []
+    for i, c in enumerate(centros):
+        k = f"{key}{i}"
+        placeholders.append(f"%({k})s")
+        params[k] = c
+    return f"{alias}.idCentro IN ({', '.join(placeholders)})"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # RESUMEN (KPIs)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def get_resumen_merma(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
 ) -> Dict[str, Any]:
+    if not centros:
+        return {"totalEventos": 0, "totalImporte": Decimal("0")}
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
     where: List[str] = []
     params: Dict[str, Any] = {}
 
-    if id_centro:
-        where.append("m.idCentro = %(idCentro)s")
-        params["idCentro"] = id_centro
+    where.append(_centros_where("m", centros, params))
     if id_zona:
         where.append("z.idZona = %(idZona)s")
         params["idZona"] = id_zona
@@ -74,20 +93,21 @@ def get_resumen_merma(
 
 
 def get_resumen_recuperaciones(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
 ) -> Dict[str, Any]:
+    if not centros:
+        return {"totalEventos": 0, "totalImporte": Decimal("0")}
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
     where: List[str] = []
     params: Dict[str, Any] = {}
 
-    if id_centro:
-        where.append("r.idCentro = %(idCentro)s")
-        params["idCentro"] = id_centro
+    where.append(_centros_where("r", centros, params))
     if id_zona:
         where.append("z.idZona = %(idZona)s")
         params["idZona"] = id_zona
@@ -122,18 +142,18 @@ def get_resumen_recuperaciones(
 
 
 def get_resumen_caducidad(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
 ) -> Dict[str, Any]:
+    if not centros:
+        return {"criticos": 0, "urgentes": 0, "proximos": 0, "cerrados": 0}
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    where: List[str] = ["1=1"]
     params: Dict[str, Any] = {}
+    where: List[str] = [_centros_where("r", centros, params)]
 
-    if id_centro:
-        where.append("r.idCentro = %(idCentro)s")
-        params["idCentro"] = id_centro
     if id_zona:
         where.append("z.idZona = %(idZona)s")
         params["idZona"] = id_zona
@@ -172,20 +192,21 @@ def get_resumen_caducidad(
 
 
 def get_resumen_manejo_valores(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
 ) -> Dict[str, Any]:
+    if not centros:
+        return {"foliosAbiertos": 0, "foliosCerrados": 0, "totalMovimientos": 0}
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
     where: List[str] = []
     params: Dict[str, Any] = {}
 
-    if id_centro:
-        where.append("mv.idCentro = %(idCentro)s")
-        params["idCentro"] = id_centro
+    where.append(_centros_where("mv", centros, params))
     if id_zona:
         where.append("z.idZona = %(idZona)s")
         params["idZona"] = id_zona
@@ -230,23 +251,24 @@ def get_resumen_manejo_valores(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def get_merma_vs_recuperaciones(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     meses: int = 6,
 ) -> List[Dict[str, Any]]:
     """Comparativo mensual merma vs recuperaciones (últimos N meses)."""
+    if not centros:
+        return []
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    centro_filter_m  = "AND m.idCentro = %(idCentro)s" if id_centro else ""
-    centro_filter_r  = "AND r.idCentro = %(idCentro)s" if id_centro else ""
+    params: Dict[str, Any] = {"meses": meses}
+    centro_filter_m  = "AND " + _centros_where("m", centros, params, key="centroM")
+    centro_filter_r  = "AND " + _centros_where("r", centros, params, key="centroR")
     zona_join_m      = "JOIN sucursales s ON s.idCentro = m.idCentro JOIN zonas z ON z.idZona = s.idZona" if id_zona else ""
     zona_join_r      = "JOIN sucursales s ON s.idCentro = r.idCentro JOIN zonas z ON z.idZona = s.idZona" if id_zona else ""
     zona_filter      = "AND z.idZona = %(idZona)s" if id_zona else ""
 
-    params: Dict[str, Any] = {"meses": meses}
-    if id_centro:
-        params["idCentro"] = id_centro
     if id_zona:
         params["idZona"] = id_zona
 
@@ -298,20 +320,21 @@ def get_merma_vs_recuperaciones(
 
 
 def get_top_productos_merma(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
     top: int = 10,
 ) -> List[Dict[str, Any]]:
+    if not centros:
+        return []
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    where: List[str] = []
     params: Dict[str, Any] = {"top": top}
+    where: List[str] = [_centros_where("m", centros, params)]
 
-    if id_centro:
-        where.append("m.idCentro = %(idCentro)s"); params["idCentro"] = id_centro
     if id_zona:
         where.append("z.idZona = %(idZona)s"); params["idZona"] = id_zona
 
@@ -352,20 +375,21 @@ def get_top_productos_merma(
 
 
 def get_top_productos_recuperacion(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
     top: int = 10,
 ) -> List[Dict[str, Any]]:
+    if not centros:
+        return []
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    where: List[str] = []
     params: Dict[str, Any] = {"top": top}
+    where: List[str] = [_centros_where("r", centros, params)]
 
-    if id_centro:
-        where.append("r.idCentro = %(idCentro)s"); params["idCentro"] = id_centro
     if id_zona:
         where.append("z.idZona = %(idZona)s"); params["idZona"] = id_zona
 
@@ -406,16 +430,16 @@ def get_top_productos_recuperacion(
 
 
 def get_caducidad_por_zona(
-    id_centro: Optional[str],
+    centros: List[str],
 ) -> List[Dict[str, Any]]:
+    if not centros:
+        return []
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    where: List[str] = ["r.estatus = 'A'"]
     params: Dict[str, Any] = {}
-
-    if id_centro:
-        where.append("r.idCentro = %(idCentro)s"); params["idCentro"] = id_centro
+    where: List[str] = ["r.estatus = 'A'", _centros_where("r", centros, params)]
 
     where_sql = " AND ".join(where)
 
@@ -449,19 +473,20 @@ def get_caducidad_por_zona(
 
 
 def get_merma_por_motivo(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
 ) -> List[Dict[str, Any]]:
+    if not centros:
+        return []
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    where: List[str] = []
     params: Dict[str, Any] = {}
+    where: List[str] = [_centros_where("m", centros, params)]
 
-    if id_centro:
-        where.append("m.idCentro = %(idCentro)s"); params["idCentro"] = id_centro
     if id_zona:
         where.append("z.idZona = %(idZona)s"); params["idZona"] = id_zona
 
@@ -502,19 +527,20 @@ def get_merma_por_motivo(
 
 
 def get_recuperacion_por_tipo(
-    id_centro: Optional[str],
+    centros: List[str],
     id_zona: Optional[int],
     fecha_inicio: Optional[str],
     fecha_fin: Optional[str],
 ) -> List[Dict[str, Any]]:
+    if not centros:
+        return []
+
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
 
-    where: List[str] = []
     params: Dict[str, Any] = {}
+    where: List[str] = [_centros_where("r", centros, params)]
 
-    if id_centro:
-        where.append("r.idCentro = %(idCentro)s"); params["idCentro"] = id_centro
     if id_zona:
         where.append("z.idZona = %(idZona)s"); params["idZona"] = id_zona
 
